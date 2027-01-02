@@ -7,6 +7,10 @@
 //   GITHUB_TOKEN=... node scripts/space.mjs <login> <outdir> [--lang <code>]
 //   node scripts/space.mjs <login> <outdir> --from-file contrib.json [--static]
 //
+// --calendar-year: instead of the last 365 days, show the current calendar year
+// (it starts over each January; until the new year has a contribution, the
+// previous year stays up).
+//
 // Writes <outdir>/space.svg and <outdir>/space-dark.svg
 
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
@@ -14,11 +18,12 @@ import { join } from "node:path";
 
 const [login, outdir, ...flags] = process.argv.slice(2);
 if (!login || !outdir) {
-  console.error("usage: space.mjs <login> <outdir> [--from-file f] [--static] [--lang <code>]");
+  console.error("usage: space.mjs <login> <outdir> [--from-file f] [--static] [--lang <code>] [--calendar-year]");
   process.exit(1);
 }
 const staticMode = flags.includes("--static");
 const fileFlag = flags.indexOf("--from-file");
+const calendarYear = flags.includes("--calendar-year");
 
 // caption + month labels. Without --lang the SVG follows each visitor's browser
 // language (SVG <switch systemLanguage>) and falls back to English; --lang pins one.
@@ -28,42 +33,42 @@ const LOCALES = {
   en: {
     tags: [],
     months: ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
-    caption: (t) => `${t} contributions in the last year · one planet per month`,
+    caption: (t, y) => y ? `${t} contributions in ${y} · one planet per month` : `${t} contributions in the last year · one planet per month`,
   },
   es: {
     tags: ["es", "es-419", "es-AR", "es-BO", "es-CL", "es-CO", "es-CR", "es-CU", "es-DO", "es-EC", "es-ES", "es-GT", "es-HN", "es-MX", "es-NI", "es-PA", "es-PE", "es-PR", "es-PY", "es-SV", "es-US", "es-UY", "es-VE"],
     months: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
-    caption: (t) => `${t} contribuciones en el último año · un planeta por mes`,
+    caption: (t, y) => y ? `${t} contribuciones en ${y} · un planeta por mes` : `${t} contribuciones en el último año · un planeta por mes`,
   },
   pt: {
     tags: ["pt", "pt-BR", "pt-PT", "pt-AO", "pt-MZ"],
     months: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"],
-    caption: (t) => `${t} contribuições no último ano · um planeta por mês`,
+    caption: (t, y) => y ? `${t} contribuições em ${y} · um planeta por mês` : `${t} contribuições no último ano · um planeta por mês`,
   },
   fr: {
     tags: ["fr", "fr-FR", "fr-CA", "fr-BE", "fr-CH", "fr-LU"],
     months: ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"],
-    caption: (t) => `${t} contributions sur la dernière année · une planète par mois`,
+    caption: (t, y) => y ? `${t} contributions en ${y} · une planète par mois` : `${t} contributions sur la dernière année · une planète par mois`,
   },
   it: {
     tags: ["it", "it-IT", "it-CH"],
     months: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
-    caption: (t) => `${t} contributi nell'ultimo anno · un pianeta al mese`,
+    caption: (t, y) => y ? `${t} contributi nel ${y} · un pianeta al mese` : `${t} contributi nell'ultimo anno · un pianeta al mese`,
   },
   de: {
     tags: ["de", "de-DE", "de-AT", "de-CH"],
     months: ["jan", "feb", "mär", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "dez"],
-    caption: (t) => `${t} Beiträge im letzten Jahr · ein Planet pro Monat`,
+    caption: (t, y) => y ? `${t} Beiträge im Jahr ${y} · ein Planet pro Monat` : `${t} Beiträge im letzten Jahr · ein Planet pro Monat`,
   },
   zh: {
     tags: ["zh", "zh-CN", "zh-TW", "zh-HK", "zh-SG", "zh-Hans", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-Hant-HK"],
     months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    caption: (t) => `过去一年 ${t} 次贡献 · 每月一颗星球`,
+    caption: (t, y) => y ? `${y} 年 ${t} 次贡献 · 每月一颗星球` : `过去一年 ${t} 次贡献 · 每月一颗星球`,
   },
   ja: {
     tags: ["ja", "ja-JP"],
     months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
-    caption: (t) => `過去1年間のコントリビューション ${t} 件 · 1か月に1つの惑星`,
+    caption: (t, y) => y ? `${y}年のコントリビューション ${t} 件 · 1か月に1つの惑星` : `過去1年間のコントリビューション ${t} 件 · 1か月に1つの惑星`,
   },
 };
 const langFlag = flags.indexOf("--lang");
@@ -84,11 +89,12 @@ function say(attrs, fn) {
     .join("")}<text ${attrs}>${esc(fn(LOCALES.en))}</text></switch>`;
 }
 
-async function fetchCalendar() {
+// year: fetch that calendar year (UTC) instead of the last 365 days
+async function fetchCalendar(year) {
   if (fileFlag !== -1) {
     return JSON.parse(readFileSync(flags[fileFlag + 1], "utf8"));
   }
-  const query = `query($login:String!){ user(login:$login){ contributionsCollection {
+  const query = `query($login:String!,$from:DateTime,$to:DateTime){ user(login:$login){ contributionsCollection(from:$from,to:$to) {
     contributionCalendar { totalContributions weeks { contributionDays { date contributionCount } } } } } }`;
   const res = await fetch("https://api.github.com/graphql", {
     method: "POST",
@@ -96,17 +102,23 @@ async function fetchCalendar() {
       Authorization: `bearer ${process.env.GITHUB_TOKEN}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ query, variables: { login } }),
+    body: JSON.stringify({
+      query,
+      variables: year
+        ? { login, from: `${year}-01-01T00:00:00Z`, to: `${year}-12-31T23:59:59Z` }
+        : { login },
+    }),
   });
   if (!res.ok) throw new Error(`GraphQL ${res.status}: ${await res.text()}`);
   return res.json();
 }
 
-function aggregate(data) {
+function aggregate(data, year) {
   const cal = data.data.user.contributionsCollection.contributionCalendar;
   const byMonth = new Map();
   for (const w of cal.weeks)
     for (const d of w.contributionDays) {
+      if (year && !d.date.startsWith(`${year}-`)) continue;
       const key = d.date.slice(0, 7);
       byMonth.set(key, (byMonth.get(key) ?? 0) + d.contributionCount);
     }
@@ -114,7 +126,8 @@ function aggregate(data) {
     .filter(([, total]) => total > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, total]) => ({ key, total }));
-  return { months, grandTotal: cal.totalContributions };
+  const grandTotal = year ? months.reduce((s, m) => s + m.total, 0) : cal.totalContributions;
+  return { months, grandTotal, year };
 }
 
 // deterministic PRNG so the starfield doesn't shuffle on every regeneration
@@ -159,7 +172,7 @@ const MONTH_LOOK = [
   ["halo", 2],    // dec
 ];
 
-function render({ months, grandTotal }, palette) {
+function render({ months, grandTotal, year }, palette) {
   const W = 840;
   const H = 300;
   const p = palette;
@@ -316,7 +329,7 @@ function render({ months, grandTotal }, palette) {
 
   // caption
   parts.push(`
-  ${say(`class="fade cap" style="animation-delay:1.8s" x="${W / 2}" y="${H - 16}" text-anchor="middle" fill="${p.muted}"`, (L) => L.caption(grandTotal))}`);
+  ${say(`class="fade cap" style="animation-delay:1.8s" x="${W / 2}" y="${H - 16}" text-anchor="middle" fill="${p.muted}"`, (L) => L.caption(grandTotal, year))}`);
 
   // keyframes for one element doing several passes per cycle; between passes it's
   // invisible, so jumping to the next start point never shows.
@@ -432,7 +445,18 @@ const DARK = {
   ufoBody: "#8b95a7", ufoTop: "#b7c1d1", dome: "#a8d8ef", light1: "#ffd166", light2: "#ef8368",
 };
 
-const data = aggregate(await fetchCalendar());
+let data;
+if (calendarYear) {
+  const year = new Date().getUTCFullYear();
+  data = aggregate(await fetchCalendar(year), year);
+  if (data.grandTotal === 0) {
+    // nothing yet this year: keep last year's sky up until the first contribution
+    const prev = aggregate(await fetchCalendar(year - 1), year - 1);
+    if (prev.grandTotal > 0) data = prev;
+  }
+} else {
+  data = aggregate(await fetchCalendar());
+}
 mkdirSync(outdir, { recursive: true });
 writeFileSync(join(outdir, "space.svg"), render(data, LIGHT));
 writeFileSync(join(outdir, "space-dark.svg"), render(data, DARK));
