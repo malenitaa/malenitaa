@@ -125,7 +125,11 @@ function aggregate(data, year) {
   const months = [...byMonth.entries()]
     .filter(([, total]) => total > 0)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, total]) => ({ key, total }));
+    .map(([key, total]) => ({ key, total }))
+    // the 365-day window starts on a Sunday, so it can touch 13 or 14 calendar
+    // months (e.g. late Dec 2025 → early Jan 2027). One planet per month: when a
+    // month shows up twice, only the newest stays.
+    .filter((m, i, all) => !all.slice(i + 1).some((n) => n.key.slice(5) === m.key.slice(5)));
   const grandTotal = year ? months.reduce((s, m) => s + m.total, 0) : cal.totalContributions;
   return { months, grandTotal, year };
 }
