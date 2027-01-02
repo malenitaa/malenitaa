@@ -10,6 +10,8 @@
 // --calendar-year: instead of the last 365 days, show the current calendar year
 // (it starts over each January; until the new year has a contribution, the
 // previous year stays up).
+// --today <YYYY-MM-DD>: pretend it's that day when picking the calendar year
+// (for tests and previews).
 //
 // Writes <outdir>/space.svg and <outdir>/space-dark.svg
 
@@ -18,12 +20,18 @@ import { join } from "node:path";
 
 const [login, outdir, ...flags] = process.argv.slice(2);
 if (!login || !outdir) {
-  console.error("usage: space.mjs <login> <outdir> [--from-file f] [--static] [--lang <code>] [--calendar-year]");
+  console.error("usage: space.mjs <login> <outdir> [--from-file f] [--static] [--lang <code>] [--calendar-year] [--today <YYYY-MM-DD>]");
   process.exit(1);
 }
 const staticMode = flags.includes("--static");
 const fileFlag = flags.indexOf("--from-file");
 const calendarYear = flags.includes("--calendar-year");
+const todayFlag = flags.indexOf("--today");
+const today = todayFlag !== -1 ? new Date(flags[todayFlag + 1]) : new Date();
+if (Number.isNaN(today.getTime())) {
+  console.error(`invalid --today "${flags[todayFlag + 1]}" (expected YYYY-MM-DD)`);
+  process.exit(1);
+}
 
 // caption + month labels. Without --lang the SVG follows each visitor's browser
 // language (SVG <switch systemLanguage>) and falls back to English; --lang pins one.
@@ -451,7 +459,7 @@ const DARK = {
 
 let data;
 if (calendarYear) {
-  const year = new Date().getUTCFullYear();
+  const year = today.getUTCFullYear();
   data = aggregate(await fetchCalendar(year), year);
   if (data.grandTotal === 0) {
     // nothing yet this year: keep last year's sky up until the first contribution
